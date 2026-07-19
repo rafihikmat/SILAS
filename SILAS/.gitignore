@@ -1,0 +1,14 @@
+/node_modules/
+/vendor/
+/.env
+/.idea/
+/.vscode/
+/.DS_Store
+*.log
+*.sql
+*.sqlite
+*.db
+/storage/*.key
+/dist/
+/build/
+/tmp/
