@@ -1,17 +1,16 @@
 <?php
+defined('BASEPATH') or exit('No direct script access allowed');
+
 class Struktur_model extends CI_Model
 {
+    public function getAll()
+    {
+        return $this->db->order_by('urutan', 'ASC')->get('struktur_pengurus')->result_array();
+    }
+
     public function getPengurusTerbaru($limit = 5)
     {
         return $this->db->order_by('created_at', 'DESC')->limit($limit)->get('struktur_pengurus')->result();
-    }
-
-    public function getSemua()
-    {
-        return $this->db
-            ->order_by('urutan', 'ASC')
-            ->get('struktur_pengurus')
-            ->result_array();
     }
 
     public function getById($id)
@@ -33,13 +32,5 @@ class Struktur_model extends CI_Model
     public function hapus($id)
     {
         return $this->db->delete('struktur_pengurus', ['id' => $id]);
-    }
-    public function getAll()
-    {
-        return $this->db->order_by('urutan', 'ASC')->get('struktur_pengurus')->result_array();
-    }
-    public function getSemuaPengurus()
-    {
-        return $this->db->order_by('urutan', 'ASC')->get('struktur_pengurus')->result_array();
     }
 }

@@ -7,9 +7,8 @@ class Auth extends CI_Controller
     {
         parent::__construct();
         $this->load->library(['form_validation', 'upload']);
-        $this->load->model('Pengguna_model'); // jika ada model
+        $this->load->model('Pengguna_model');
     }
-
 
     public function index()
     {
@@ -33,15 +32,13 @@ class Auth extends CI_Controller
         $email = $this->input->post('email');
         $password = $this->input->post('password');
 
-        $pendaftar = $this->db->get_where('pendaftar', ['email' => $email])->row_array();
+        $pendaftar = $this->Pengguna_model->getByEmail($email);
 
         if ($pendaftar) {
             if ($pendaftar['is_active'] == 1) {
                 if (password_verify($password, $pendaftar['password'])) {
 
-                    // ✅ CEK MASA BERLAKU KTA
                     if ($pendaftar['role_id'] != 1 && !empty($pendaftar['kta_berlaku_hingga']) && strtotime($pendaftar['kta_berlaku_hingga']) < time()) {
-                        // Nonaktifkan otomatis
                         $this->db->where('id', $pendaftar['id'])->update('pendaftar', ['is_active' => 0]);
 
                         $this->session->set_flashdata('message', '<div class="alert alert-danger" role="alert">
@@ -50,7 +47,6 @@ class Auth extends CI_Controller
                         redirect('auth');
                     }
 
-                    // ✅ CEK KTA SEGERA EXPIRED (30 Hari Sebelum)
                     if (!empty($pendaftar['kta_berlaku_hingga'])) {
                         $expired_timestamp = strtotime($pendaftar['kta_berlaku_hingga']);
                         $now = time();
@@ -63,7 +59,6 @@ class Auth extends CI_Controller
                         }
                     }
 
-                    // ✅ SIMPAN SESSION & REDIRECT SESUAI ROLE
                     $data = [
                         'email' => $pendaftar['email'],
                         'role_id' => $pendaftar['role_id'],
@@ -101,7 +96,6 @@ class Auth extends CI_Controller
             redirect('pengguna');
         }
 
-        // VALIDASI INPUT
         $this->form_validation->set_rules('email', 'Email', 'required|valid_email');
         $this->form_validation->set_rules('nama', 'Nama Lengkap', 'required|regex_match[/^[a-zA-Z\s]+$/]', [
             'regex_match' => 'Nama hanya boleh berisi huruf dan spasi.'
@@ -126,19 +120,15 @@ class Auth extends CI_Controller
             $this->load->view('template/auth_header', $data);
             $this->load->view('auth/registrasi');
         } else {
-            // Format tanggal lahir
             $tanggal_lahir = $this->input->post('thn') . '-' . $this->input->post('bln') . '-' . $this->input->post('tgl');
 
-            // Upload file foto dan bukti pembayaran
             $foto_diri = $this->_upload_file('foto_diri', 'jpg|jpeg|png|gif');
             $bukti = $this->_upload_file('bukti_pembayaran', 'pdf|jpg|jpeg|png');
 
-            // Jika upload gagal, jangan simpan data
             if (!$foto_diri || !$bukti) {
                 redirect('auth/registrasi');
             }
 
-            // Simpan data ke database
             $data = [
                 'email' => $this->input->post('email'),
                 'nama' => $this->input->post('nama'),
@@ -156,10 +146,8 @@ class Auth extends CI_Controller
                 'date_created' => date('Y-m-d H:i:s')
             ];
 
-
             $pendaftar_id = $this->Pengguna_model->simpan($data);
 
-            // Tambahkan ke tabel pembayaran
             $data_pembayaran = [
                 'pendaftar_id' => $pendaftar_id,
                 'jenis_pembayaran' => 'KTA Baru',
@@ -176,7 +164,6 @@ class Auth extends CI_Controller
 
             $this->session->set_flashdata('message', '<div class="alert alert-success">Pendaftaran berhasil dikirim!</div>');
             redirect('auth');
-
         }
     }
 
@@ -185,7 +172,7 @@ class Auth extends CI_Controller
         $config['upload_path'] = FCPATH . 'uploads/' . $field_name . '/';
         $config['allowed_types'] = $allowed_types;
         $config['max_size'] = 10240;
-        $config['file_name'] = time() . '-' . $_FILES[$field_name]['name'];
+        $config['file_name'] = time() . '-' . ($_FILES[$field_name]['name'] ?? 'file');
 
         if (!is_dir($config['upload_path'])) {
             mkdir($config['upload_path'], 0777, true);
@@ -209,11 +196,11 @@ class Auth extends CI_Controller
         if ($this->form_validation->run() == false) {
             $data['title'] = 'Form Perpanjangan KTA';
             $this->load->view('template/auth_header', $data);
-            $this->load->view('auth/perpanjangan'); // view ini akan kita buat di langkah selanjutnya
+            $this->load->view('auth/perpanjangan');
             $this->load->view('template/auth_footer');
         } else {
             $email = $this->input->post('email');
-            $pendaftar = $this->db->get_where('pendaftar', ['email' => $email])->row_array();
+            $pendaftar = $this->Pengguna_model->getByEmail($email);
 
             if ($pendaftar) {
                 $bukti = $this->_upload_file('bukti_pembayaran', 'pdf|jpg|jpeg|png');
@@ -234,17 +221,15 @@ class Auth extends CI_Controller
                 ];
                 $this->db->insert('pembayaran', $data_pembayaran);
 
-                // Kirim notifikasi ke WhatsApp Admin
-                $no_admin = '628812251733'; // ganti dengan nomor admin aktif
+                $no_admin = '628812251733';
                 $nama = $pendaftar['nama'];
                 $pesan = "Halo Admin, ada permohonan perpanjangan KTA dari:\n\nNama: $nama\nEmail: $email\nSilakan segera dicek di dashboard admin.";
-                $wa_link = "https://wa.me/$no_admin?text=" . urlencode($pesan);
+                $wa_link = generate_wa_link($no_admin, $pesan);
 
-                // Buka WhatsApp di tab baru
                 $data['wa_link'] = $wa_link;
                 $data['title'] = 'Permohonan Perpanjangan';
                 $this->load->view('template/auth_header', $data);
-                $this->load->view('auth/wa_redirect', $data); // kita buat view ini
+                $this->load->view('auth/wa_redirect', $data);
                 $this->load->view('template/auth_footer');
 
             } else {

@@ -19,4 +19,19 @@ class Lokasi_model extends CI_Model
         return $this->db->update('lokasi', $data);
     }
 
+    public function getAll()
+    {
+        return $this->db->get('lokasi')->result_array();
+    }
+
+    public function insert($data)
+    {
+        return $this->db->insert('lokasi', $data);
+    }
+
+    public function delete($id)
+    {
+        return $this->db->delete('lokasi', ['id_lokasi' => $id]);
+    }
 }
+

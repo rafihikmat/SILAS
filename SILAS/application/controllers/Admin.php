@@ -1,10 +1,6 @@
 <?php
 defined('BASEPATH') or exit('No direct script access allowed');
 
-require_once FCPATH . 'vendor/autoload.php';
-
-use Dompdf\Dompdf;
-
 class Admin extends CI_Controller
 {
     public function __construct()
@@ -18,7 +14,10 @@ class Admin extends CI_Controller
         $this->load->model('Konten_model');
         $this->load->model('Struktur_model');
         $this->load->model('Gallery_model');
+        $this->load->model('Tentang_model');
+        $this->load->model('Pengguna_model');
     }
+
     public function index()
     {
         $data['title'] = 'Dashboard Admin';
@@ -30,22 +29,18 @@ class Admin extends CI_Controller
         $data['belum_validasi'] = $this->Admin_model->hitungBelumValidasi();
         $data['pendaftar_baru'] = $this->Admin_model->hitungPendaftarBaru();
 
-        $this->load->model('Struktur_model');
-        $data['pengurus_terbaru'] = $this->Struktur_model->getPengurusTerbaru(5); // 5 terbaru
-        $data['struktur'] = $this->Struktur_model->getAll(); // Semua data struktur
+        $data['pengurus_terbaru'] = $this->Struktur_model->getPengurusTerbaru(5);
+        $data['struktur'] = $this->Struktur_model->getAll();
 
-        $data['lokasi_terbaru'] = $this->db->order_by('id_lokasi', 'DESC')->get('lokasi')->row_array();
-        $data['pengumuman_terbaru'] = $this->db->order_by('id_pengumuman', 'DESC')->get('pengumuman')->row_array();
-
-        $this->load->model('Tentang_model');
+        $data['lokasi_terbaru'] = $this->Lokasi_model->getTerbaru();
+        $data['pengumuman_terbaru'] = $this->Pengguna_model->getPengumumanTerbaru();
         $data['konten_tentang'] = $this->Tentang_model->getSemuaTentang();
 
-        // Tampilkan halaman dashboard admin
         $this->loadViews('admin/index', $data);
     }
+
     public function verifikasi()
     {
-        $this->load->model('Admin_model');
         $data['title'] = 'Verifikasi Pembayaran';
         $data['pendaftar'] = $this->getUserData();
         $data['pembayaran_menunggu'] = $this->Admin_model->getPembayaranMenunggu();
@@ -54,110 +49,65 @@ class Admin extends CI_Controller
         $id = $this->input->get('id');
 
         if ($aksi && $id) {
-            $pendaftar = $this->db->get_where('pendaftar', ['id' => $id])->row();
-            $no_wa = preg_replace('/^0/', '62', $pendaftar->telepon);
-
-            if ($aksi === 'terima') {
-                // Aktifkan akun dan status pembayaran
-                $this->db->where('id', $id)->update('pendaftar', [
-                    'is_active' => 1,
-                    'status_pembayaran' => 'Diterima'
-                ]);
-
-                // Siapkan data pembayaran yang akan diupdate/insert
-                $data_bayar = [
-                    'pendaftar_id' => $id,
-                    'jenis_pembayaran' => 'KTA Baru',
-                    'tanggal_pembayaran' => date('Y-m-d'),
-                    'bulan' => date('n'),
-                    'tahun' => date('Y'),
-                    'jumlah' => 100000,
-                    'metode' => 'Manual',
-                    'status' => 'Diterima',
-                    'bukti' => $pendaftar->bukti
-                ];
-
-                // Cek apakah sudah ada pembayaran KTA Baru untuk bulan & tahun ini
-                $this->db->where('pendaftar_id', $id);
-                $this->db->where('jenis_pembayaran', 'KTA Baru');
-                $this->db->where('bulan', date('n'));
-                $this->db->where('tahun', date('Y'));
-                $this->db->limit(1);
-                $pembayaran = $this->db->get('pembayaran')->row();
-
-                if ($pembayaran) {
-                    $this->db->where('id_pembayaran', $pembayaran->id_pembayaran)->update('pembayaran', $data_bayar);
-                } else {
-                    $this->db->insert('pembayaran', $data_bayar);
-                }
-
-                // Perpanjang masa berlaku KTA 2 tahun dari sekarang
-                $kta_berlaku = date('Y-m-d', strtotime('+2 years'));
-                $this->db->update('pendaftar', ['kta_berlaku_hingga' => $kta_berlaku], ['id' => $id]);
-
-                // Buat nomor anggota jika belum ada
-                if (!$pendaftar->nomor_anggota) {
-                    $tanggal_daftar = $pendaftar->tanggal_daftar;
-                    $tahun_daftar = date('y', strtotime($tanggal_daftar));
-                    $bulan_daftar = date('m', strtotime($tanggal_daftar));
-                    $prefix = $tahun_daftar . $bulan_daftar;
-
-                    $this->db->like('nomor_anggota', $prefix, 'after');
-                    $jumlah = $this->db->count_all_results('pendaftar') + 1;
-                    $urutan = str_pad($jumlah, 4, '0', STR_PAD_LEFT);
-                    $nomor_anggota = $prefix . $urutan;
-
-                    $this->db->update('pendaftar', ['nomor_anggota' => $nomor_anggota], ['id' => $id]);
-                }
-
-                // WhatsApp Notifikasi
-                $pendaftar = $this->db->get_where('pendaftar', ['id' => $id])->row();
-                $pesan = "Selamat {$pendaftar->nama}, pembayaran Anda telah diterima. Nomor anggota Anda: {$pendaftar->nomor_anggota}. Masa berlaku KTA hingga {$pendaftar->kta_berlaku_hingga}.";
-                $wa_link = "https://wa.me/{$no_wa}?text=" . urlencode($pesan);
-
-                $this->session->set_flashdata('message', '<div class="alert alert-success">Pendaftaran telah diterima dan nomor anggota telah diberikan.</div>');
-                redirect($wa_link);
-
-            } elseif ($aksi === 'tolak') {
-                // Tolak pembayaran
-                $this->db->where('id', $id)->update('pendaftar', [
-                    'status_pembayaran' => 'Ditolak',
-                    'is_active' => 0
-                ]);
-
-                $this->db->where('pendaftar_id', $id);
-                $this->db->where('status', 'Menunggu');
-                $this->db->update('pembayaran', ['status' => 'Ditolak']);
-
-                $pesan = "Mohon maaf {$pendaftar->nama}, pembayaran Anda ditolak. Silakan unggah ulang bukti pembayaran yang benar.";
-                $wa_link = "https://wa.me/{$no_wa}?text=" . urlencode($pesan);
-
-                $this->session->set_flashdata('message', '<div class="alert alert-danger">Pendaftaran ditolak. Notifikasi telah dikirim via WhatsApp.</div>');
-                redirect($wa_link);
-            }
-
-            redirect('admin/verifikasi');
+            $this->_prosesVerifikasi($aksi, $id);
         }
 
         $this->loadViews('admin/verifikasi', $data);
     }
 
-    public function hapus_pendaftar($id)
+    private function _prosesVerifikasi($aksi, $id)
     {
-        $pendaftar = $this->db->get_where('pendaftar', ['id' => $id])->row();
-
-        // Hapus file bukti pembayaran jika ada
-        if ($pendaftar && !empty($pendaftar->bukti)) {
-            $path = FCPATH . 'uploads/bukti_pembayaran/' . $pendaftar->bukti;
-            if (file_exists($path)) {
-                unlink($path);
-            }
+        $pendaftar = $this->Admin_model->getPendaftarById($id);
+        if (!$pendaftar) {
+            redirect('admin/verifikasi');
+            return;
         }
 
-        // Hapus dari database
-        $this->db->where('id', $id);
-        $this->db->delete('pendaftar');
+        if ($aksi === 'terima') {
+            $data_bayar = [
+                'pendaftar_id' => $id,
+                'jenis_pembayaran' => 'KTA Baru',
+                'tanggal_pembayaran' => date('Y-m-d'),
+                'bulan' => date('n'),
+                'tahun' => date('Y'),
+                'jumlah' => 100000,
+                'metode' => 'Manual',
+                'status' => 'Diterima',
+                'bukti' => $pendaftar['bukti']
+            ];
 
+            $kta_berlaku = date('Y-m-d', strtotime('+2 years'));
+            $nomor_anggota = null;
+
+            if (empty($pendaftar['nomor_anggota'])) {
+                $nomor_anggota = $this->Admin_model->generateNomorAnggota($pendaftar['tanggal_daftar']);
+            }
+
+            $this->Admin_model->terimaPendaftaran($id, $data_bayar, $kta_berlaku, $nomor_anggota);
+
+            $updated_pendaftar = $this->Admin_model->getPendaftarById($id);
+            $pesan = "Selamat {$updated_pendaftar['nama']}, pembayaran Anda telah diterima. Nomor anggota Anda: {$updated_pendaftar['nomor_anggota']}. Masa berlaku KTA hingga {$updated_pendaftar['kta_berlaku_hingga']}.";
+            $wa_link = generate_wa_link($updated_pendaftar['telepon'], $pesan);
+
+            $this->session->set_flashdata('message', '<div class="alert alert-success">Pendaftaran telah diterima dan nomor anggota telah diberikan.</div>');
+            redirect($wa_link);
+
+        } elseif ($aksi === 'tolak') {
+            $this->Admin_model->tolakPendaftaran($id);
+
+            $pesan = "Mohon maaf {$pendaftar['nama']}, pembayaran Anda ditolak. Silakan unggah ulang bukti pembayaran yang benar.";
+            $wa_link = generate_wa_link($pendaftar['telepon'], $pesan);
+
+            $this->session->set_flashdata('message', '<div class="alert alert-danger">Pendaftaran ditolak. Notifikasi telah dikirim via WhatsApp.</div>');
+            redirect($wa_link);
+        }
+
+        redirect('admin/verifikasi');
+    }
+
+    public function hapus_pendaftar($id)
+    {
+        $this->Admin_model->hapusPendaftar($id);
         $this->session->set_flashdata('message', '<div class="alert alert-danger">Pendaftar telah dihapus permanen.</div>');
         redirect('admin/verifikasi');
     }
@@ -165,74 +115,42 @@ class Admin extends CI_Controller
     public function verifikasi_perpanjangan()
     {
         $data['title'] = 'Verifikasi Perpanjangan KTA';
-
-        $this->db->select('pembayaran.*, pembayaran.id_pembayaran, pendaftar.nama, pendaftar.email');
-        $this->db->from('pembayaran');
-        $this->db->join('pendaftar', 'pembayaran.pendaftar_id = pendaftar.id');
-        $this->db->where('pembayaran.jenis_pembayaran', 'Perpanjangan');
-        $this->db->where('pembayaran.status', 'Menunggu');
-        $data['perpanjangan'] = $this->db->get()->result_array();
-
+        $data['perpanjangan'] = $this->Admin_model->getPembayaranPerpanjanganMenunggu();
         $this->loadViews('admin/verifikasi_perpanjangan', $data);
     }
 
-
     public function setujui_perpanjangan($id_pembayaran)
     {
-        $bayar = $this->db->get_where('pembayaran', ['id_pembayaran' => $id_pembayaran])->row_array();
+        $bayar = $this->Admin_model->getPembayaranById($id_pembayaran);
 
         if ($bayar) {
-            // Set status pembayaran ke Diterima
-            $this->db->where('id_pembayaran', $id_pembayaran);
-            $this->db->update('pembayaran', ['status' => 'Diterima']);
+            $pendaftar = $this->Admin_model->getPendaftarById($bayar['pendaftar_id']);
+            $tanggal_lama = $pendaftar['kta_berlaku_hingga'] ?? null;
+            $new_expiry = $this->Admin_model->hitungExpiryPerpanjangan($tanggal_lama);
 
-            // Ambil data pendaftar
-            $pendaftar = $this->db->get_where('pendaftar', ['id' => $bayar['pendaftar_id']])->row();
+            $this->Admin_model->setujuiPerpanjangan($id_pembayaran, $pendaftar['id'], $new_expiry);
 
-            // Hitung masa berlaku baru
-            $tanggal_lama = $pendaftar->kta_berlaku_hingga;
-            if ($tanggal_lama && strtotime($tanggal_lama) > time()) {
-                // Jika masih aktif, tambahkan 2 tahun dari tanggal lama
-                $new_expiry = date('Y-m-d', strtotime($tanggal_lama . ' +2 years'));
-            } else {
-                // Jika sudah expired atau kosong, tambahkan 2 tahun dari hari ini
-                $new_expiry = date('Y-m-d', strtotime('+2 years'));
-            }
-
-            // Update ke tabel pendaftar
-            $this->db->where('id', $pendaftar->id);
-            $this->db->update('pendaftar', [
-                'kta_berlaku_hingga' => $new_expiry,
-                'tanggal_perpanjangan' => date('Y-m-d'),
-                'status_perpanjangan' => 'Diperpanjang'
-            ]);
-
-            // Kirim notifikasi ke WA
-            $no_wa = preg_replace('/^0/', '62', $pendaftar->telepon);
-            $pesan = "Halo {$pendaftar->nama}, perpanjangan KTA Anda telah diterima. Masa berlaku KTA baru hingga *{$new_expiry}*. Terima kasih telah memperpanjang keanggotaan SILAS.";
-            $wa_link = "https://wa.me/{$no_wa}?text=" . urlencode($pesan);
+            $pesan = "Halo {$pendaftar['nama']}, perpanjangan KTA Anda telah diterima. Masa berlaku KTA baru hingga *{$new_expiry}*. Terima kasih telah memperpanjang keanggotaan SILAS.";
+            $wa_link = generate_wa_link($pendaftar['telepon'], $pesan);
 
             $this->session->set_flashdata('success', 'Perpanjangan disetujui dan notifikasi WA dikirim.');
             redirect($wa_link);
         }
 
-        // Jika tidak ditemukan
         $this->session->set_flashdata('error', 'Data perpanjangan tidak ditemukan.');
         redirect('admin/verifikasi_perpanjangan');
     }
 
     public function tolak_perpanjangan($id_pembayaran)
     {
-        $bayar = $this->db->get_where('pembayaran', ['id_pembayaran' => $id_pembayaran])->row_array();
+        $bayar = $this->Admin_model->getPembayaranById($id_pembayaran);
 
         if ($bayar) {
-            $this->db->where('id_pembayaran', $id_pembayaran);
-            $this->db->update('pembayaran', ['status' => 'Ditolak']);
+            $this->Admin_model->tolakPerpanjangan($id_pembayaran);
 
-            $pendaftar = $this->db->get_where('pendaftar', ['id' => $bayar['pendaftar_id']])->row();
-            $no_wa = preg_replace('/^0/', '62', $pendaftar->telepon);
-            $pesan = "Halo {$pendaftar->nama}, mohon maaf, permintaan perpanjangan KTA Anda *ditolak*. Silakan hubungi admin SILAS untuk info lebih lanjut.";
-            $wa_link = "https://wa.me/{$no_wa}?text=" . urlencode($pesan);
+            $pendaftar = $this->Admin_model->getPendaftarById($bayar['pendaftar_id']);
+            $pesan = "Halo {$pendaftar['nama']}, mohon maaf, permintaan perpanjangan KTA Anda *ditolak*. Silakan hubungi admin SILAS untuk info lebih lanjut.";
+            $wa_link = generate_wa_link($pendaftar['telepon'], $pesan);
 
             $this->session->set_flashdata('error', 'Perpanjangan ditolak dan notifikasi dikirim.');
             redirect($wa_link);
@@ -245,57 +163,28 @@ class Admin extends CI_Controller
     public function rekap_perpanjangan()
     {
         $data['title'] = 'Rekap Bulanan Perpanjangan';
-
         $tahun = $this->input->get('tahun') ?? date('Y');
         $data['rekap'] = $this->Admin_model->getRekapPerpanjangan($tahun);
-
         $this->loadViews('admin/rekap_perpanjangan', $data);
     }
 
     public function laporan_pdf_perpanjangan()
     {
         $data['title'] = 'Laporan Rekap Perpanjangan';
-
-        // Ambil tahun dari parameter GET, default ke tahun sekarang
         $tahun = $this->input->get('tahun', true) ?? date('Y');
         $data['tahun'] = $tahun;
+        $data['rekap'] = $this->Admin_model->getRekapPerpanjangan($tahun);
 
-        // Ambil data dari database
-        $data['rekap'] = $this->db->query("
-        SELECT 
-            bulan,
-            tahun,
-            COUNT(*) AS jumlah_perpanjangan,
-            SUM(jumlah) AS total_uang
-        FROM pembayaran
-        WHERE jenis_pembayaran = 'Perpanjangan'
-          AND status = 'Diterima'
-          AND tahun = '$tahun'
-        GROUP BY tahun, bulan
-        ORDER BY bulan ASC
-    ")->result_array();
-
-        // Load view PDF
-        $html = $this->load->view('admin/pdf_rekap_perpanjangan', $data, TRUE);
-
-        $dompdf = new Dompdf();
-        $dompdf->loadHtml($html);
-        $dompdf->setPaper('A4', 'portrait');
-        $dompdf->render();
-
-        // Output PDF dengan nama sesuai tahun
-        $dompdf->stream("Rekap_Perpanjangan_KTA_$tahun.pdf", array("Attachment" => false));
+        generate_pdf('admin/pdf_rekap_perpanjangan', $data, "Rekap_Perpanjangan_KTA_$tahun.pdf", 'A4', 'portrait');
     }
 
     public function laporan()
     {
         $data['title'] = 'Laporan & Rekap Keanggotaan';
-
-        // Ambil filter tahun dari dropdown
         $tahun = $this->input->get('tahun') ?? date('Y');
 
         $data['pendaftar'] = $this->getUserData();
-        $data['laporan'] = $this->Admin_model->getLaporanPembayaran($tahun); // Ubah parameternya
+        $data['laporan'] = $this->Admin_model->getLaporanPembayaran($tahun);
         $data['rekap_bulanan'] = $this->Admin_model->getRekapBulanan($tahun);
         $data['tahun'] = $tahun;
 
@@ -304,22 +193,13 @@ class Admin extends CI_Controller
 
     public function laporan_pdf()
     {
-        require_once FCPATH . 'vendor/autoload.php';
         $tahun = $this->input->get('tahun') ?? date('Y');
 
         $data['title'] = 'Laporan & Rekap PDF - Tahun ' . $tahun;
         $data['laporan'] = $this->Admin_model->getLaporanPembayaran($tahun);
         $data['tahun'] = $tahun;
 
-        $html = $this->load->view('admin/laporan_pdf', $data, TRUE);
-
-        $dompdf = new Dompdf();
-        $dompdf->loadHtml($html);
-
-        $dompdf->setPaper('A4', 'portrait');
-        $dompdf->render();
-
-        $dompdf->stream("laporan_pembayaran_$tahun.pdf", array("Attachment" => false));
+        generate_pdf('admin/laporan_pdf', $data, "laporan_pembayaran_$tahun.pdf", 'A4', 'portrait');
     }
 
     public function rekap_bulanan()
@@ -337,63 +217,42 @@ class Admin extends CI_Controller
         $data['title'] = 'Rekap Bulanan';
         $data['pendaftar'] = $this->getUserData();
 
-        // Ambil tahun dari URL jika ada, default ke tahun saat ini
         $tahun = $this->input->get('tahun', true) ?? date('Y');
         $data['tahun'] = $tahun;
-
-        // Ambil data rekap berdasarkan tahun tersebut
         $data['rekap_bulanan'] = $this->Admin_model->getRekapBulanan($tahun);
 
-        // Render HTML
-        $html = $this->load->view('admin/rekap_bulanan_pdf', $data, true);
-
-        // Generate PDF
-        $dompdf = new Dompdf();
-        $dompdf->loadHtml($html);
-        $dompdf->setPaper('A4', 'portrait');
-        $dompdf->render();
-
-        // Output PDF ke browser
-        $dompdf->stream('Rekap_Bulanan_' . $tahun . '.pdf', array("Attachment" => false));
+        generate_pdf('admin/rekap_bulanan_pdf', $data, 'Rekap_Bulanan_' . $tahun . '.pdf', 'A4', 'portrait');
     }
-
 
     public function rekap_pembayaran($tahun = null)
     {
-        $this->load->library('pdf');
         $tahun = $tahun ?? date('Y');
 
-        $this->db->where('YEAR(tanggal_pembayaran)', $tahun);
-        $data['pembayaran'] = $this->db->get('pembayaran')->result();
+        $data['pembayaran'] = $this->Admin_model->getPembayaranByTahun($tahun);
         $data['tahun'] = $tahun;
 
-        $this->load->view('admin/rekap_pembayaran_pdf', $data);
-        $html = $this->output->get_output();
-        $this->pdf->loadHtml($html);
-        $this->pdf->setPaper('A4', 'landscape');
-        $this->pdf->render();
-        $this->pdf->stream("rekap_pembayaran_$tahun.pdf", array("Attachment" => false));
+        generate_pdf('admin/rekap_pembayaran_pdf', $data, "rekap_pembayaran_$tahun.pdf", 'A4', 'landscape');
     }
 
     public function statistik_keanggotaan()
     {
-        $data['anggota'] = $this->db->get('pendaftar')->result();
+        $data['anggota'] = $this->Admin_model->getAllPendaftar();
         $data['title'] = 'Statistik Keanggotaan';
 
         $this->loadViews('admin/statistik_keanggotaan', $data);
     }
+
     public function pendaftaran()
     {
         $data['title'] = 'Manajemen Pendaftaran';
-        $data['pendaftar'] = $this->db->where('role_id !=', 1)->get('pendaftar')->result();
-        $data['user'] = $this->getUserData(); // untuk topbar_admin.php
+        $data['pendaftar'] = $this->Admin_model->getPendaftarNonAdmin();
+        $data['user'] = $this->getUserData();
 
         $this->loadViews('admin/pendaftaran', $data);
     }
 
     public function agenda()
     {
-        $this->load->model('Agenda_model');
         $data['title'] = 'Agenda & Kegiatan';
         $data['pendaftar'] = $this->getUserData();
         $data['agenda'] = $this->Agenda_model->getAll();
@@ -408,29 +267,22 @@ class Admin extends CI_Controller
         $lokasi = $this->input->post('lokasi');
         $deskripsi = $this->input->post('deskripsi');
 
-        if (empty($nama_kegiatan) && empty($tanggal) && empty($lokasi) && !empty($deskripsi)) {
-            // hanya deskripsi yang wajib
-            $this->form_validation->set_rules('deskripsi', 'Deskripsi', 'required');
-        } else {
-            // validasi lengkap
-            $this->form_validation->set_rules('nama_kegiatan', 'Nama Kegiatan', 'required');
-            $this->form_validation->set_rules('tanggal', 'Tanggal', 'required');
-            $this->form_validation->set_rules('lokasi', 'Lokasi', 'required');
-            $this->form_validation->set_rules('deskripsi', 'Deskripsi', 'required');
-        }
+        $this->form_validation->set_rules('nama_kegiatan', 'Nama Kegiatan', 'required');
+        $this->form_validation->set_rules('tanggal', 'Tanggal', 'required');
+        $this->form_validation->set_rules('lokasi', 'Lokasi', 'required');
+        $this->form_validation->set_rules('deskripsi', 'Deskripsi', 'required');
 
         if ($this->form_validation->run() == false) {
             $this->session->set_flashdata('error', validation_errors('<div class="alert alert-danger">', '</div>'));
             redirect('admin/agenda');
         } else {
             $data = [
-                'nama_kegiatan' => $nama_kegiatan ?: NULL,
-                'tanggal' => $tanggal ?: NULL,
-                'lokasi' => $lokasi ?: NULL,
+                'nama_kegiatan' => $nama_kegiatan,
+                'tanggal' => $tanggal,
+                'lokasi' => $lokasi,
                 'deskripsi' => $deskripsi
             ];
 
-            $this->load->model('Agenda_model');
             $this->Agenda_model->insert($data);
 
             $this->session->set_flashdata('message', '<div class="alert alert-success">Agenda berhasil ditambahkan!</div>');
@@ -440,16 +292,15 @@ class Admin extends CI_Controller
 
     public function hapus_agenda($id)
     {
-        $this->load->model('Agenda_model');
         $this->Agenda_model->delete($id);
         $this->session->set_flashdata('message', '<div class="alert alert-danger">Agenda telah dihapus.</div>');
         redirect('admin/agenda');
     }
+
     public function pengguna()
     {
         $data['title'] = 'Hak Akses Pengguna';
         $data['pendaftar'] = $this->getUserData();
-        $this->load->model('Admin_model');
         $data['pengguna'] = $this->Admin_model->getAllPengguna();
 
         $this->loadViews('admin/pengguna', $data);
@@ -474,11 +325,11 @@ class Admin extends CI_Controller
     public function edit_info_dashboard()
     {
         $data['title'] = 'Edit Info Dashboard';
-        $data['info'] = $this->db->get('pengaturan')->row_array();
+        $data['info'] = $this->Admin_model->getPengaturan();
         $data['user'] = $this->getUserData();
 
         if ($this->input->post('submit')) {
-            $this->db->update('pengaturan', ['info_dashboard' => $this->input->post('info')]);
+            $this->Admin_model->updateInfoDashboard($this->input->post('info'));
             $this->session->set_flashdata('message', '<div class="alert alert-success">Info dashboard diperbarui.</div>');
             redirect('admin');
         }
@@ -489,7 +340,7 @@ class Admin extends CI_Controller
     public function edit_anggota($id)
     {
         $data['title'] = 'Edit Anggota';
-        $data['anggota'] = $this->db->get_where('pendaftar', ['id' => $id])->row_array();
+        $data['anggota'] = $this->Admin_model->getPendaftarById($id);
         $data['user'] = $this->getUserData();
 
         if ($this->input->post('submit')) {
@@ -498,9 +349,9 @@ class Admin extends CI_Controller
                 'telepon' => $this->input->post('telepon'),
                 'minat' => $this->input->post('minat')
             ];
-            $this->db->update('pendaftar', $update, ['id' => $id]);
+            $this->Admin_model->updatePendaftar($id, $update);
             $this->session->set_flashdata('message', '<div class="alert alert-success">Data anggota diperbarui.</div>');
-            redirect('admin/anggota');
+            redirect('admin/pendaftaran');
         }
 
         $this->loadViews('admin/edit_anggota', $data);
@@ -527,7 +378,6 @@ class Admin extends CI_Controller
 
     public function edit_agenda($id)
     {
-        $this->load->model('Agenda_model');
         $data['title'] = 'Edit Agenda';
         $data['agenda'] = $this->Agenda_model->getById($id);
 
@@ -535,20 +385,16 @@ class Admin extends CI_Controller
             show_404();
         }
 
-        $this->loadViews('admin/edit_agenda', $data); // pastikan ini method untuk load template
+        $this->loadViews('admin/edit_agenda', $data);
     }
 
     public function update_agenda($id)
     {
-        $this->load->model('Agenda_model');
-
-        // Ambil data lama
         $agenda = $this->Agenda_model->getById($id);
         if (!$agenda) {
             show_404();
         }
 
-        // Ambil input baru
         $nama_kegiatan = $this->input->post('nama_kegiatan') ?: $agenda->nama_kegiatan;
         $tanggal = $this->input->post('tanggal') ?: $agenda->tanggal;
         $lokasi = $this->input->post('lokasi') ?: $agenda->lokasi;
@@ -569,44 +415,35 @@ class Admin extends CI_Controller
 
     public function reset_password()
     {
-        $this->load->model('Admin_model');
         $data['title'] = 'Reset Password Pendaftar';
         $data['pendaftar'] = $this->Admin_model->getAllPendaftar();
 
         $this->loadViews('admin/reset_password', $data);
     }
 
-
     public function reset_password_action($id)
     {
-        $this->load->model('Admin_model');
         $default_password = password_hash('SILAS123', PASSWORD_DEFAULT);
         $this->Admin_model->resetPasswordPendaftar($id, $default_password);
 
-        // Ambil data pendaftar untuk nomor WA
         $pendaftar = $this->Admin_model->getPendaftarById($id);
-        $no_wa = preg_replace('/^0/', '62', $pendaftar['telepon']);
-
-        // Siapkan pesan
         $pesan = "Halo {$pendaftar['nama']}, password akun Anda telah direset menjadi 'SILAS123'. Silakan gunakan password baru tersebut untuk login. Terima kasih.";
-        $wa_link = "https://wa.me/{$no_wa}?text=" . urlencode($pesan);
+        $wa_link = generate_wa_link($pendaftar['telepon'], $pesan);
 
-        // Langsung redirect ke link WhatsApp
         redirect($wa_link);
     }
 
     private function getUserData()
     {
-        return $this->db->get_where('pendaftar', ['email' => $this->session->userdata('email')])->row_array();
+        return $this->Pengguna_model->getByEmail($this->session->userdata('email'));
     }
+
     private function loadViews($view, $data = [], $with_layout = true)
     {
-        // Jika $data bukan array (misal null), ubah jadi array
         if (!is_array($data)) {
             $data = [];
         }
 
-        // Jika belum ada 'user', isi dengan data login
         if (!isset($data['user']) || $data['user'] == null) {
             $data['user'] = $this->getUserData();
         }
@@ -627,19 +464,18 @@ class Admin extends CI_Controller
     public function lokasi()
     {
         $data['title'] = 'Kelola Lokasi';
-        $data['lokasi'] = $this->db->get('lokasi')->result_array();
+        $data['lokasi'] = $this->Lokasi_model->getAll();
         $this->loadViews('admin/lokasi', $data);
     }
 
     public function tambah_lokasi()
     {
         $data['title'] = 'Tambah Lokasi';
-        $data['user'] = $this->getUserData(); // opsional jika dibutuhkan di view
+        $data['user'] = $this->getUserData();
 
         $this->form_validation->set_rules('nama_lokasi', 'Nama Lokasi', 'required|trim');
 
         if ($this->form_validation->run() == FALSE) {
-            // Tampilkan ulang form tambah lokasi dengan error
             $this->loadViews('admin/tambah_lokasi', $data);
         } else {
             $data_insert = [
@@ -647,14 +483,15 @@ class Admin extends CI_Controller
                 'waktu_update' => date('Y-m-d H:i:s')
             ];
 
-            $this->db->insert('lokasi', $data_insert);
+            $this->Admin_model->tambahLokasi($data_insert);
             $this->session->set_flashdata('message', '<div class="alert alert-success">Lokasi berhasil ditambahkan!</div>');
             redirect('admin/lokasi');
         }
     }
+
     public function hapus_lokasi($id)
     {
-        $this->db->delete('lokasi', ['id_lokasi' => $id]);
+        $this->Admin_model->hapusLokasi($id);
         $this->session->set_flashdata('message', '<div class="alert alert-danger">Lokasi telah dihapus.</div>');
         redirect('admin/lokasi');
     }
@@ -662,22 +499,21 @@ class Admin extends CI_Controller
     public function daftar_pengumuman()
     {
         $data['title'] = 'Kelola Pengumuman';
-        $data['pengumuman'] = $this->db->order_by('id_pengumuman', 'DESC')->get('pengumuman')->result_array();
+        $data['pengumuman'] = $this->Admin_model->getDaftarPengumuman();
         $this->loadViews('admin/daftar_pengumuman', $data);
     }
 
     public function tambah_pengumuman()
     {
         $data['title'] = 'Tambah Pengumuman';
-        $data['user'] = $this->getUserData(); // opsional kalau view butuh
+        $data['user'] = $this->getUserData();
 
         $this->form_validation->set_rules('pesan', 'Pesan', 'required');
 
         if ($this->form_validation->run() == false) {
-            // Tampilkan ulang form tambah pengumuman
             $this->loadViews('admin/tambah_pengumuman', $data);
         } else {
-            $this->db->insert('pengumuman', [
+            $this->Admin_model->tambahPengumuman([
                 'pesan' => $this->input->post('pesan', true),
                 'waktu' => date('Y-m-d H:i:s')
             ]);
@@ -688,7 +524,7 @@ class Admin extends CI_Controller
 
     public function hapus_pengumuman($id)
     {
-        $this->db->delete('pengumuman', ['id_pengumuman' => $id]);
+        $this->Admin_model->hapusPengumuman($id);
         $this->session->set_flashdata('message', '<div class="alert alert-success">Pengumuman berhasil dihapus.</div>');
         redirect('admin/daftar_pengumuman');
     }
@@ -714,7 +550,6 @@ class Admin extends CI_Controller
 
     public function edit_tentang()
     {
-        $this->load->model('Tentang_model');
         $data['title'] = 'Edit Tentang';
         $data['konten'] = $this->Tentang_model->getSemuaTentang();
 
@@ -728,8 +563,9 @@ class Admin extends CI_Controller
             redirect('admin/edit_tentang');
         }
 
-        $this->loadViews('admin/home/edit_tentang', $data); // custom function kamu
+        $this->loadViews('admin/home/edit_tentang', $data);
     }
+
     public function struktur()
     {
         $data['title'] = 'Kelola Struktur Pengurus';
@@ -772,11 +608,7 @@ class Admin extends CI_Controller
 
     public function edit_struktur()
     {
-        $this->load->model('Struktur_model');
-        $data['title'] = 'Kelola Struktur Pengurus';
-        $data['struktur'] = $this->Struktur_model->getAll();
-        $data['pendaftar'] = $this->getUserData();
-        $this->loadViews('admin/home/edit_struktur', $data);
+        $this->struktur();
     }
 
     public function update_struktur($id)
@@ -797,13 +629,11 @@ class Admin extends CI_Controller
         redirect('admin/struktur');
     }
 
-
     public function edit_galeri()
     {
         $data['title'] = 'Kelola Galeri';
         $data['galeri'] = $this->Gallery_model->get_all();
 
-        // Tampilkan halaman utama dengan list + modal
         $this->loadViews('admin/home/edit_galeri', $data);
     }
 
@@ -818,7 +648,6 @@ class Admin extends CI_Controller
             $config['max_size'] = 2048;
             $config['encrypt_name'] = TRUE;
 
-            // Buat folder kalau belum ada
             if (!is_dir($config['upload_path'])) {
                 mkdir($config['upload_path'], 0777, true);
             }
@@ -847,7 +676,6 @@ class Admin extends CI_Controller
         redirect('admin/edit_galeri');
     }
 
-
     public function update_galeri($id)
     {
         $item = $this->Gallery_model->get_by_id($id);
@@ -866,7 +694,6 @@ class Admin extends CI_Controller
             $config['max_size'] = 2048;
             $config['encrypt_name'] = TRUE;
 
-            // Buat folder kalau belum ada
             if (!is_dir($config['upload_path'])) {
                 mkdir($config['upload_path'], 0777, true);
             }
@@ -880,11 +707,9 @@ class Admin extends CI_Controller
                 $foto_baru = $this->upload->data('file_name');
                 $data['image'] = $foto_baru;
 
-                // Hapus foto lama
                 if (!empty($item['image']) && file_exists('./assets_home/img/Galeri/' . $item['image'])) {
-                    unlink('./assets_home/img/Galeri/' . $item['image']);
+                    @unlink('./assets_home/img/Galeri/' . $item['image']);
                 }
-
             } else {
                 $error = strip_tags($this->upload->display_errors());
                 $this->session->set_flashdata('error', 'Gagal upload gambar: ' . $error);
@@ -898,13 +723,12 @@ class Admin extends CI_Controller
         redirect('admin/edit_galeri');
     }
 
-
     public function hapus_galeri($id)
     {
         $item = $this->Gallery_model->get_by_id($id);
         if ($item) {
             if (!empty($item['image']) && file_exists('./assets_home/img/Galeri/' . $item['image'])) {
-                unlink('./assets_home/img/Galeri/' . $item['image']);
+                @unlink('./assets_home/img/Galeri/' . $item['image']);
             }
             $this->Gallery_model->delete($id);
             $this->session->set_flashdata('success', 'Galeri berhasil dihapus');
@@ -917,7 +741,7 @@ class Admin extends CI_Controller
     public function perpanjangan()
     {
         $data['title'] = 'Permintaan Perpanjangan KTA';
-        $data['pendaftar'] = $this->db->get_where('pendaftar', ['status_perpanjangan' => 'diajukan'])->result();
+        $data['pendaftar'] = $this->Admin_model->perpanjanganKtaDiajukan();
         $data['user'] = $this->getUserData();
 
         $this->loadViews('admin/perpanjangan_kta', $data);
@@ -970,17 +794,8 @@ class Admin extends CI_Controller
 
     public function hapus_admin($id)
     {
-        $admin = $this->db->get_where('pendaftar', ['id' => $id, 'role_id' => 1])->row_array();
-
-        if ($admin) {
-            if ($admin['foto_diri']) {
-                $path = FCPATH . 'uploads/foto_diri/' . $admin['foto_diri'];
-                if (file_exists($path)) {
-                    unlink($path);
-                }
-            }
-
-            $this->db->delete('pendaftar', ['id' => $id]);
+        $result = $this->Admin_model->hapusAdmin($id);
+        if ($result) {
             $this->session->set_flashdata('message', '<div class="alert alert-success">Admin berhasil dihapus.</div>');
         } else {
             $this->session->set_flashdata('message', '<div class="alert alert-danger">Data admin tidak ditemukan.</div>');
@@ -992,7 +807,7 @@ class Admin extends CI_Controller
     public function daftar_admin()
     {
         $data['title'] = 'Daftar Admin';
-        $data['admin'] = $this->db->get_where('pendaftar', ['role_id' => 1])->result_array();
+        $data['admin'] = $this->Admin_model->getDaftarAdmin();
 
         $this->loadViews('admin/daftar_admin', $data);
     }
@@ -1001,25 +816,21 @@ class Admin extends CI_Controller
     {
         $config['upload_path'] = FCPATH . 'uploads/foto_diri/';
         $config['allowed_types'] = 'jpg|jpeg|png';
-        $config['max_size'] = 4096; // Maks 4MB
+        $config['max_size'] = 4096;
         $config['encrypt_name'] = TRUE;
 
-        // Pastikan folder sudah ada
         if (!is_dir($config['upload_path'])) {
             mkdir($config['upload_path'], 0777, true);
         }
 
-        // Load dan inisialisasi upload library
         if (!isset($this->upload)) {
             $this->load->library('upload');
         }
         $this->upload->initialize($config);
 
-        // Lakukan upload
         if ($this->upload->do_upload('foto_diri')) {
             return $this->upload->data('file_name');
         } else {
-            // Jika gagal, simpan pesan error dan redirect
             $this->session->set_flashdata('message', '<div class="alert alert-danger">' . $this->upload->display_errors() . '</div>');
             redirect('admin/tambah_admin');
         }
@@ -1027,7 +838,6 @@ class Admin extends CI_Controller
 
     public function edit_admin($id)
     {
-        $this->load->model('Admin_model');
         $data['title'] = 'Edit Admin';
         $data['admin'] = $this->Admin_model->getAdminById($id);
 
@@ -1048,18 +858,16 @@ class Admin extends CI_Controller
                 'telepon' => $this->input->post('telepon'),
             ];
 
-            // 🔽 Cek jika ada upload file baru
             if (!empty($_FILES['foto_diri']['name'])) {
                 $config['upload_path'] = FCPATH . 'uploads/foto_diri/';
                 $config['allowed_types'] = 'jpg|jpeg|png';
-                $config['max_size'] = 4096; // 4MB
+                $config['max_size'] = 4096;
                 $config['encrypt_name'] = TRUE;
 
                 if (!is_dir($config['upload_path'])) {
                     mkdir($config['upload_path'], 0777, true);
                 }
 
-                // Load & inisialisasi upload
                 if (!isset($this->upload)) {
                     $this->load->library('upload');
                 }
@@ -1068,14 +876,12 @@ class Admin extends CI_Controller
                 if ($this->upload->do_upload('foto_diri')) {
                     $foto_baru = $this->upload->data('file_name');
 
-                    // Hapus foto lama
                     $foto_lama = $data['admin']['foto_diri'];
                     $path_foto_lama = FCPATH . 'uploads/foto_diri/' . $foto_lama;
                     if (!empty($foto_lama) && file_exists($path_foto_lama)) {
-                        unlink($path_foto_lama);
+                        @unlink($path_foto_lama);
                     }
 
-                    // Masukkan nama file baru ke dalam data update
                     $update['foto_diri'] = $foto_baru;
                 } else {
                     $this->session->set_flashdata('message', '<div class="alert alert-danger">' . $this->upload->display_errors() . '</div>');
@@ -1083,13 +889,12 @@ class Admin extends CI_Controller
                 }
             }
 
-            // Simpan ke database
             $this->Admin_model->updateAdmin($id, $update);
-
             $this->session->set_flashdata('message', '<div class="alert alert-success">Admin berhasil diperbarui.</div>');
             redirect('admin/daftar_admin');
         }
     }
+
     private function _uploadFotoPengurus()
     {
         $config['upload_path'] = FCPATH . 'uploads/foto_pengurus/';
@@ -1110,10 +915,6 @@ class Admin extends CI_Controller
             return $this->upload->data('file_name');
         }
 
-        // Debug
-        echo "<pre>Upload Gagal:\n" . $this->upload->display_errors() . "\nPath: " . $config['upload_path'] . "</pre>";
-        exit;
+        return null;
     }
-
-
 }
