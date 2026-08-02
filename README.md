@@ -202,7 +202,7 @@ selanjutnya, Anda dapat mencantumkan sitasi berikut:
 
 ```bibtex
 @thesis{silas2026,
-  author       = {M. Syauqi Rafi Hikmat}
+  author       = {M. Syauqi Rafi Hikmat},
   title        = {PERANCANGAN SISTEM INFORMASI KEANGGOTAAN SEKOLAH ILMU LINGKUNGAN ARCHERY & 
 SHOOTING BERBASIS WEB},
   school       = {Program Studi Teknik Informatika / Teknologi Informasi},
