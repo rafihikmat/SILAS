@@ -227,7 +227,7 @@ asli.
 
 - **Pengembang Utama:** M.Syauqi Rafi Hikmat
 - **Repository:** [GitHub - SILAS](https://github.com/rafihikmat/SILAS)
-- **Email:** rafihikmat0802@gmail.com
+- **Email:** [rafihikmat0802@gmail.com]
 
 ---
 
